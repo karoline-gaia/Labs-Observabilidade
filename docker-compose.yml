@@ -1,0 +1,68 @@
+version: '3.8'
+
+services:
+  # OpenTelemetry Collector
+  otel-collector:
+    image: otel/opentelemetry-collector:0.91.0
+    container_name: otel-collector
+    command: ["--config=/etc/otel-collector-config.yaml"]
+    volumes:
+      - ./otel-collector-config.yaml:/etc/otel-collector-config.yaml
+    ports:
+      - "4317:4317"   # OTLP gRPC receiver
+      - "4318:4318"   # OTLP HTTP receiver
+      - "13133:13133" # health_check
+    networks:
+      - weather-network
+    depends_on:
+      - zipkin
+
+  # Zipkin
+  zipkin:
+    image: openzipkin/zipkin:latest
+    container_name: zipkin
+    ports:
+      - "9411:9411"
+    networks:
+      - weather-network
+
+  # Service A - Input validation
+  service-a:
+    build:
+      context: ./service-a
+      dockerfile: Dockerfile
+    container_name: service-a
+    ports:
+      - "8080:8080"
+    environment:
+      - PORT=8080
+      - SERVICE_B_URL=http://service-b:8081
+      - OTEL_COLLECTOR_URL=otel-collector:4317
+    networks:
+      - weather-network
+    depends_on:
+      - otel-collector
+      - service-b
+    restart: unless-stopped
+
+  # Service B - Weather orchestration
+  service-b:
+    build:
+      context: ./service-b
+      dockerfile: Dockerfile
+    container_name: service-b
+    ports:
+      - "8081:8081"
+    environment:
+      - PORT=8081
+      - WEATHER_API_KEY=${WEATHER_API_KEY}
+      - OTEL_COLLECTOR_URL=otel-collector:4317
+    networks:
+      - weather-network
+    depends_on:
+      - otel-collector
+    restart: unless-stopped
+
+networks:
+  weather-network:
+    driver: bridge
